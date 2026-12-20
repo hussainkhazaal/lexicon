@@ -1,0 +1,69 @@
+name: Lexicon iOS - free simulator build
+
+on:
+  push:
+    branches:
+      - ios-development
+    paths:
+      - '.github/workflows/lexicon-ios.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.json'
+      - 'scripts/**'
+      - 'index.html'
+      - 'gothic-library.svg'
+      - 'manifest.json'
+      - 'sw.js'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lexicon-ios-development
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/ios-development'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      CI: true
+    steps:
+      - name: Check out iOS development branch
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify build tools
+        run: |
+          node --version
+          npm --version
+          xcodebuild -version
+      - name: Install pinned Capacitor packages
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Copy original website and generate iOS project
+        run: |
+          npm run build
+          npx --no-install cap add ios --packagemanager SPM
+          npx --no-install cap sync ios
+          swift scripts/create-ios-icon.swift
+      - name: Compile unsigned simulator application
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          test -d build/Build/Products/Debug-iphonesimulator/App.app
+          echo '### Lexicon iOS simulator compilation succeeded' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Unsigned build only. No archive uploaded, no signing, no publication.' >> "$GITHUB_STEP_SUMMARY"
