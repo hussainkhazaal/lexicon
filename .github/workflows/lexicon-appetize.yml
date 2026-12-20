@@ -1,0 +1,83 @@
+name: Lexicon - Appetize preview archive
+
+on:
+  push:
+    branches:
+      - ios-development
+    paths:
+      - '.github/workflows/lexicon-appetize.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lexicon-appetize-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/ios-development'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      CI: true
+    steps:
+      - name: Check out exact preview source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install pinned Capacitor packages
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Package original website and create iOS project
+        run: |
+          npm run build
+          npx --no-install cap add ios --packagemanager SPM
+          npx --no-install cap sync ios
+          swift scripts/create-ios-icon.swift
+      - name: Build ARM64 iOS simulator app
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+      - name: Verify and compress simulator bundle
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Debug-iphonesimulator/App.app
+          test -d "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
+          lipo -verify_arch arm64 "$APP/$EXEC"
+          xcrun vtool -show-build "$APP/$EXEC" | grep -i IOSSIMULATOR
+          for file in index.html manifest.json sw.js gothic-library.svg; do
+            cmp "$file" "$APP/public/$file"
+          done
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP" out/Lexicon-iOS-simulator.zip
+          unzip -tq out/Lexicon-iOS-simulator.zip
+          ls -lh out/Lexicon-iOS-simulator.zip
+          shasum -a 256 out/Lexicon-iOS-simulator.zip > out/Lexicon-iOS-simulator.zip.sha256
+      - name: Publish downloadable preview as a GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="lexicon-ios-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" out/Lexicon-iOS-simulator.zip out/Lexicon-iOS-simulator.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Lexicon iOS simulator preview" --prerelease --latest=false \
+            --notes "ARM64 iOS simulator archive for Appetize. Unsigned; not installable on a physical iPhone. Built from ios-development without changing the website. Compilation and packaged file checks only; simulator functionality is not yet tested."
+          echo "### Download the Lexicon simulator ZIP" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
