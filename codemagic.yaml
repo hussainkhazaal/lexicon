@@ -1,0 +1,37 @@
+workflows:
+  lexicon-ios-simulator:
+    name: Lexicon iOS - unsigned simulator
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Install pinned Capacitor dependencies
+        script: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+      - name: Package original website and create native project
+        script: |
+          npm run build
+          if [ ! -d ios/App/App.xcodeproj ]; then
+            npx --no-install cap add ios --packagemanager SPM
+          fi
+          npx --no-install cap sync ios
+          swift scripts/create-ios-icon.swift
+      - name: Compile unsigned iOS simulator application
+        script: |
+          set -euo pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/Build/Products/Debug-iphonesimulator/App.app out/Lexicon-simulator.zip
+    artifacts:
+      - out/Lexicon-simulator.zip
+      - package-lock.json

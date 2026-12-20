@@ -1,0 +1,10 @@
+{
+  "appId": "com.hussainkhazaal.lexicon",
+  "appName": "Lexicon",
+  "webDir": "www",
+  "backgroundColor": "#102746",
+  "ios": {
+    "contentInset": "always",
+    "preferredContentMode": "mobile"
+  }
+}
